@@ -1,0 +1,1 @@
+void setWebLeaveGuard(bool enabled) {}

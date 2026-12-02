@@ -13,6 +13,7 @@ import 'package:bancacore_app/presentation/screens/profile/profile_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeAuthRepository implements AuthRepository {
   @override
@@ -162,6 +163,13 @@ class _FakeBankingRepository implements BankingRepository {
         municipio: 'Cuauhtémoc',
         colonias: const ['Roma Norte', 'Roma Sur'],
       );
+
+  @override
+  Future<List<SalaryRangeOption>> getRangosSueldo() async =>
+      SalaryRangeOption.defaults;
+
+  @override
+  Future<List<String>> getOcupaciones() async => OccupationCatalog.defaults;
 
   @override
   Future<ClienteProfile> registrarCliente(OnboardingInput input) async =>
@@ -322,9 +330,17 @@ void main() {
     );
     expect(fields, findsNWidgets(3));
 
+    // Pegar una contraseña completa de golpe debe ser bloqueado.
     await tester.enterText(fields.at(0), 'Cliente123@');
-    await tester.enterText(fields.at(1), 'Nueva123@');
-    await tester.enterText(fields.at(2), 'Nueva123@');
+    await tester.pump();
+    expect(
+      find.descendant(of: fields.at(0), matching: find.text('Cliente123@')),
+      findsNothing,
+    );
+
+    await _typeCharByChar(tester, fields.at(0), 'Cliente123@');
+    await _typeCharByChar(tester, fields.at(1), 'Nueva123@');
+    await _typeCharByChar(tester, fields.at(2), 'Nueva123@');
 
     await tester.tap(find.text('Actualizar'));
     await tester.pumpAndSettle();
@@ -449,6 +465,7 @@ void main() {
   testWidgets(
       'RegisterOnboardingScreen muestra pasos numerados arriba y solo el titulo del paso actual',
       (tester) async {
+    SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -476,5 +493,56 @@ void main() {
     expect(find.text('Contacto e información laboral'), findsNothing);
     expect(find.text('Domicilio'), findsNothing);
     expect(find.text('Contraseña de acceso'), findsNothing);
+
+    final firstNameField =
+        find.widgetWithText(TextFormField, 'Primer nombre *');
+    await tester.enterText(firstNameField, 'A');
+    await tester.pump();
+
+    expect(
+      find.text('El primer nombre debe tener al menos 2 caracteres.'),
+      findsOneWidget,
+    );
+    // Solo valida el campo con el que se interactua: los demas siguen limpios.
+    expect(find.text('El apellido paterno es obligatorio.'), findsNothing);
+    expect(find.text('El apellido materno es obligatorio.'), findsNothing);
+    expect(find.text('La CURP es obligatoria.'), findsNothing);
+    expect(find.text('El RFC es obligatorio.'), findsNothing);
+
+    await tester.enterText(firstNameField, 'Ana');
+    await tester.pump();
+
+    expect(
+      find.text('El primer nombre debe tener al menos 2 caracteres.'),
+      findsNothing,
+    );
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Apellido paterno *'),
+      'López',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Apellido materno *'),
+      'Ruiz',
+    );
+    await tester.pump();
+
+    expect(find.textContaining('CURP'), findsWidgets);
+    expect(find.text('La CURP debe tener 18 caracteres.'), findsNothing);
+    expect(find.text('El formato de CURP no es válido.'), findsNothing);
+    expect(find.text('El formato de RFC no es válido.'), findsNothing);
   });
+}
+
+Future<void> _typeCharByChar(
+  WidgetTester tester,
+  Finder finder,
+  String text,
+) async {
+  var current = '';
+  for (var i = 0; i < text.length; i++) {
+    current += text[i];
+    await tester.enterText(finder, current);
+    await tester.pump();
+  }
 }

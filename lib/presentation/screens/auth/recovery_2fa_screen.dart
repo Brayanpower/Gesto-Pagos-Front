@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/theme/banorte_theme.dart';
 import '../../../core/utils/validators.dart';
 import '../../../core/widgets/app_feedback.dart';
+import '../../../core/widgets/no_paste_password_field.dart';
 import '../../../core/widgets/banorte_brand_header.dart';
 import '../../providers/auth_provider.dart';
 
@@ -108,6 +109,7 @@ class _Recovery2faScreenState extends ConsumerState<Recovery2faScreen> {
                         const SizedBox(height: 14),
                       ],
                       TextFormField(
+                        autovalidateMode: AutovalidateMode.onUserInteraction,
                         controller: _emailCtrl,
                         keyboardType: TextInputType.emailAddress,
                         decoration: const InputDecoration(
@@ -117,27 +119,39 @@ class _Recovery2faScreenState extends ConsumerState<Recovery2faScreen> {
                         validator: AppValidators.email,
                       ),
                       const SizedBox(height: 14),
-                      TextFormField(
-                        controller: _passwordCtrl,
-                        obscureText: _obscurePassword,
-                        decoration: InputDecoration(
-                          labelText: 'Contraseña actual',
-                          prefixIcon: const Icon(Icons.lock_outline),
-                          suffixIcon: IconButton(
-                            onPressed: () =>
-                                setState(() => _obscurePassword = !_obscurePassword),
-                            icon: Icon(
-                              _obscurePassword
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
+                      NoPastePasswordField(
+                        onPasteBlocked: () => showNoPasteNotice(context),
+                        child: TextFormField(
+                          autovalidateMode: AutovalidateMode.onUserInteraction,
+                          controller: _passwordCtrl,
+                          obscureText: _obscurePassword,
+                          enableInteractiveSelection: false,
+                          contextMenuBuilder: null,
+                          inputFormatters: [
+                            NoPasteTextInputFormatter(
+                              onPasteBlocked: () => showNoPasteNotice(context),
+                            ),
+                          ],
+                          decoration: InputDecoration(
+                            labelText: 'Contraseña actual',
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            suffixIcon: IconButton(
+                              onPressed: () =>
+                                  setState(() => _obscurePassword = !_obscurePassword),
+                              icon: Icon(
+                                _obscurePassword
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                              ),
                             ),
                           ),
+                          validator: AppValidators.loginPassword,
                         ),
-                        validator: AppValidators.loginPassword,
                       ),
                       if (!_useEmailMode) ...[
                         const SizedBox(height: 14),
                         TextFormField(
+                          autovalidateMode: AutovalidateMode.onUserInteraction,
                           controller: _codeCtrl,
                           textCapitalization: TextCapitalization.characters,
                           decoration: const InputDecoration(

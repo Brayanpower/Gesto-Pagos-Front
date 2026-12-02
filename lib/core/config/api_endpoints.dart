@@ -35,6 +35,8 @@ class ApiEndpoints {
   static const String catalogoGenero = '/catalogos/genero';
   static const String catalogoNacionalidad = '/catalogos/nacionalidad';
   static const String catalogoEstadoCivil = '/catalogos/estado-civil';
+  static const String catalogoRangosSueldo = '/catalogos/rangos-sueldo';
+  static const String catalogoOcupaciones = '/catalogos/ocupaciones';
   static const String catalogoPais = '/catalogos/pais';
   static String estadosPorPais(int paisId) => '/catalogos/estado/pais/$paisId';
   static String municipiosPorEstado(int estadoId) => '/catalogos/municipio/estado/$estadoId';

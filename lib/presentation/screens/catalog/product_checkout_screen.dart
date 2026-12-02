@@ -338,8 +338,11 @@ class _ProductCheckoutScreenState extends ConsumerState<ProductCheckoutScreen> {
                         ],
                         if (product.requiereReferencia) ...[
                           TextFormField(
+                            autovalidateMode: AutovalidateMode.onUserInteraction,
                             controller: _referenciaCtrl,
+                            maxLength: 100,
                             decoration: InputDecoration(
+                              counterText: '',
                               labelText: product.tipoReferencia.isNotEmpty
                                   ? 'Referencia (${product.tipoReferencia}) *'
                                   : 'Referencia o número de contrato *',
@@ -358,6 +361,7 @@ class _ProductCheckoutScreenState extends ConsumerState<ProductCheckoutScreen> {
                           const SizedBox(height: 14),
                         ],
                         TextFormField(
+                          autovalidateMode: AutovalidateMode.onUserInteraction,
                           controller: _telefonoCtrl,
                           keyboardType: TextInputType.phone,
                           maxLength: 10,
@@ -376,10 +380,14 @@ class _ProductCheckoutScreenState extends ConsumerState<ProductCheckoutScreen> {
                         ),
                         const SizedBox(height: 14),
                         TextFormField(
+                          autovalidateMode: AutovalidateMode.onUserInteraction,
                           controller: _montoCtrl,
                           readOnly: product.tienePrecioFijo,
                           keyboardType:
                               const TextInputType.numberWithOptions(decimal: true),
+                          inputFormatters: product.tienePrecioFijo
+                              ? null
+                              : [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
                           decoration: InputDecoration(
                             labelText: 'Monto a pagar (MXN) *',
                             prefixText: '\$ ',
@@ -387,7 +395,12 @@ class _ProductCheckoutScreenState extends ConsumerState<ProductCheckoutScreen> {
                                 ? 'Precio autorizado fijo del catálogo.'
                                 : 'Monto abierto permitido de \$1.00 a \$50,000.00.',
                           ),
-                          validator: (v) => AppValidators.amount(v, min: 1.0, max: 50000.0),
+                          validator: (v) => AppValidators.amount(
+                            v,
+                            min: 1.0,
+                            max: 50000.0,
+                            maxIntegerDigits: 10,
+                          ),
                         ),
                         const SizedBox(height: 22),
                         ElevatedButton(
@@ -780,6 +793,7 @@ class _PaymentMfaConfirmDialogState extends State<_PaymentMfaConfirmDialog> {
                 ],
                 const SizedBox(height: 12),
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _otpCtrl,
                   keyboardType: TextInputType.number,
                   maxLength: 6,

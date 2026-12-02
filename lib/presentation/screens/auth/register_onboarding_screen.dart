@@ -4,10 +4,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/errors/app_exception.dart';
+import '../../../core/storage/onboarding_draft_storage.dart';
 import '../../../core/theme/banorte_theme.dart';
+import '../../../core/utils/mexican_id_helper.dart';
 import '../../../core/utils/validators.dart';
+import '../../../core/utils/web_leave_guard.dart';
 import '../../../core/widgets/app_feedback.dart';
 import '../../../core/widgets/banorte_brand_header.dart';
+import '../../../core/widgets/no_paste_password_field.dart';
+import '../../../core/widgets/password_requirements_view.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../../domain/entities/account_profile.dart';
 import '../../providers/core_providers.dart';
@@ -38,20 +43,32 @@ class _RegisterOnboardingScreenState
   int _step = 0;
   bool _loadingCatalogs = true;
   bool _submitting = false;
+  bool _draftRestored = false;
+  bool _allowLeave = false;
   String? _errorMsg;
   ClienteProfile? _createdProfile;
 
-  // Catálogos iniciales
+  // Catálogos
   List<CatalogOption> _generos = const [];
   List<CatalogOption> _nacionalidades = const [];
   List<CatalogOption> _estadosCiviles = const [];
+  List<SalaryRangeOption> _rangosSueldo = SalaryRangeOption.defaults;
+  List<String> _ocupaciones = OccupationCatalog.defaults;
 
   int? _generoId;
   int? _nacionalidadId;
   int? _estadoCivilId;
+  int? _salaryRangeId;
+  String? _selectedOcupacion;
   DateTime? _birthDate;
   bool _obscurePass = true;
   bool _obscureConfirmPass = true;
+
+  // Autocompletado e interacción CURP / RFC
+  String _lastAutoCurpPrefix = '';
+  String _lastAutoRfcPrefix = '';
+  bool _curpInteracted = false;
+  bool _rfcInteracted = false;
 
   // Estado COPOMEX (código postal)
   bool _loadingCp = false;
@@ -71,9 +88,8 @@ class _RegisterOnboardingScreenState
   final _correoCtrl = TextEditingController();
   final _telMovilCtrl = TextEditingController();
   final _telAltCtrl = TextEditingController();
-  final _ocupacionCtrl = TextEditingController();
+  final _otraOcupacionCtrl = TextEditingController();
   final _empresaCtrl = TextEditingController();
-  final _ingresoCtrl = TextEditingController();
 
   final _calleCtrl = TextEditingController();
   final _noExtCtrl = TextEditingController();
@@ -94,6 +110,7 @@ class _RegisterOnboardingScreenState
 
   @override
   void dispose() {
+    setWebLeaveGuard(false);
     _scrollCtrl.dispose();
     for (final c in [
       _nombreCtrl,
@@ -105,9 +122,8 @@ class _RegisterOnboardingScreenState
       _correoCtrl,
       _telMovilCtrl,
       _telAltCtrl,
-      _ocupacionCtrl,
+      _otraOcupacionCtrl,
       _empresaCtrl,
-      _ingresoCtrl,
       _calleCtrl,
       _noExtCtrl,
       _noIntCtrl,
@@ -123,6 +139,201 @@ class _RegisterOnboardingScreenState
     super.dispose();
   }
 
+  bool get _hasFormProgress {
+    if (_createdProfile != null) return false;
+    return _step > 0 ||
+        _nombreCtrl.text.trim().isNotEmpty ||
+        _segundoNombreCtrl.text.trim().isNotEmpty ||
+        _apPaternoCtrl.text.trim().isNotEmpty ||
+        _apMaternoCtrl.text.trim().isNotEmpty ||
+        _birthDate != null ||
+        _curpCtrl.text.trim().isNotEmpty ||
+        _rfcCtrl.text.trim().isNotEmpty ||
+        _correoCtrl.text.trim().isNotEmpty ||
+        _telMovilCtrl.text.trim().isNotEmpty ||
+        _telAltCtrl.text.trim().isNotEmpty ||
+        _selectedOcupacion != null ||
+        _otraOcupacionCtrl.text.trim().isNotEmpty ||
+        _empresaCtrl.text.trim().isNotEmpty ||
+        _salaryRangeId != null ||
+        _cpCtrl.text.trim().isNotEmpty ||
+        _calleCtrl.text.trim().isNotEmpty ||
+        _noExtCtrl.text.trim().isNotEmpty ||
+        _noIntCtrl.text.trim().isNotEmpty ||
+        _passwordCtrl.text.isNotEmpty ||
+        _confirmPasswordCtrl.text.isNotEmpty;
+  }
+
+  void _syncWebGuard() {
+    setWebLeaveGuard(!_allowLeave && _hasFormProgress);
+  }
+
+  Future<void> _saveDraft() async {
+    _syncWebGuard();
+    if (!_hasFormProgress) return;
+    await OnboardingDraftStorage.saveDraft(<String, dynamic>{
+      'step': _step,
+      'nombre': _nombreCtrl.text,
+      'segundoNombre': _segundoNombreCtrl.text,
+      'apPaterno': _apPaternoCtrl.text,
+      'apMaterno': _apMaternoCtrl.text,
+      'birthDateIso': _birthDate?.toIso8601String(),
+      'curp': _curpCtrl.text,
+      'rfc': _rfcCtrl.text,
+      'generoId': _generoId,
+      'nacionalidadId': _nacionalidadId,
+      'estadoCivilId': _estadoCivilId,
+      'correo': _correoCtrl.text,
+      'telMovil': _telMovilCtrl.text,
+      'telAlt': _telAltCtrl.text,
+      'ocupacion': _selectedOcupacion,
+      'otraOcupacion': _otraOcupacionCtrl.text,
+      'empresa': _empresaCtrl.text,
+      'salaryRangeId': _salaryRangeId,
+      'cp': _cpCtrl.text,
+      'pais': _paisCtrl.text,
+      'estado': _estadoCtrl.text,
+      'municipio': _municipioCtrl.text,
+      'colonias': _cpInfo?.colonias ?? const <String>[],
+      'coloniaNombre': _coloniaNombre,
+      'calle': _calleCtrl.text,
+      'noExt': _noExtCtrl.text,
+      'noInt': _noIntCtrl.text,
+    });
+  }
+
+  Future<void> _restoreDraftIfPresent() async {
+    final draft = await OnboardingDraftStorage.loadDraft();
+    if (draft == null || !mounted) return;
+
+    final savedStep = (draft['step'] as num?)?.toInt() ?? 0;
+    final birthIso = draft['birthDateIso']?.toString();
+    final savedGenero = (draft['generoId'] as num?)?.toInt();
+    final savedNac = (draft['nacionalidadId'] as num?)?.toInt();
+    final savedEc = (draft['estadoCivilId'] as num?)?.toInt();
+    final savedSalary = (draft['salaryRangeId'] as num?)?.toInt();
+    final savedOcupacion = draft['ocupacion']?.toString();
+    final savedColonias = (draft['colonias'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final savedCp = draft['cp']?.toString() ?? '';
+    final savedPais = draft['pais']?.toString() ?? '';
+    final savedEstado = draft['estado']?.toString() ?? '';
+    final savedMunicipio = draft['municipio']?.toString() ?? '';
+
+    setState(() {
+      _step = savedStep.clamp(0, _stepTitles.length - 1);
+      _nombreCtrl.text = draft['nombre']?.toString() ?? '';
+      _segundoNombreCtrl.text = draft['segundoNombre']?.toString() ?? '';
+      _apPaternoCtrl.text = draft['apPaterno']?.toString() ?? '';
+      _apMaternoCtrl.text = draft['apMaterno']?.toString() ?? '';
+      if (birthIso != null && birthIso.isNotEmpty) {
+        _birthDate = DateTime.tryParse(birthIso);
+      }
+      _curpCtrl.text = draft['curp']?.toString() ?? '';
+      _rfcCtrl.text = draft['rfc']?.toString() ?? '';
+
+      if (savedGenero != null && _generos.any((g) => g.id == savedGenero)) {
+        _generoId = savedGenero;
+      }
+      if (savedNac != null && _nacionalidades.any((n) => n.id == savedNac)) {
+        _nacionalidadId = savedNac;
+      }
+      if (savedEc != null && _estadosCiviles.any((e) => e.id == savedEc)) {
+        _estadoCivilId = savedEc;
+      }
+
+      _correoCtrl.text = draft['correo']?.toString() ?? '';
+      _telMovilCtrl.text = draft['telMovil']?.toString() ?? '';
+      _telAltCtrl.text = draft['telAlt']?.toString() ?? '';
+      if (savedOcupacion != null && _ocupaciones.contains(savedOcupacion)) {
+        _selectedOcupacion = savedOcupacion;
+      }
+      _otraOcupacionCtrl.text = draft['otraOcupacion']?.toString() ?? '';
+      _empresaCtrl.text = draft['empresa']?.toString() ?? '';
+      if (savedSalary != null &&
+          _rangosSueldo.any((r) => r.id == savedSalary)) {
+        _salaryRangeId = savedSalary;
+      }
+
+      _cpCtrl.text = savedCp;
+      _paisCtrl.text = savedPais;
+      _estadoCtrl.text = savedEstado;
+      _municipioCtrl.text = savedMunicipio;
+      if (savedCp.length == 5 &&
+          savedEstado.isNotEmpty &&
+          savedMunicipio.isNotEmpty &&
+          savedColonias.isNotEmpty) {
+        _lastQueriedCp = savedCp;
+        _cpInfo = PostalCodeInfo(
+          cp: savedCp,
+          pais: savedPais.isNotEmpty ? savedPais : 'México',
+          estado: savedEstado,
+          municipio: savedMunicipio,
+          colonias: savedColonias,
+        );
+        final savedCol = draft['coloniaNombre']?.toString();
+        _coloniaNombre =
+            (savedCol != null && savedColonias.contains(savedCol))
+                ? savedCol
+                : savedColonias.first;
+      }
+      _calleCtrl.text = draft['calle']?.toString() ?? '';
+      _noExtCtrl.text = draft['noExt']?.toString() ?? '';
+      _noIntCtrl.text = draft['noInt']?.toString() ?? '';
+      _draftRestored = _hasFormProgress;
+    });
+    _syncWebGuard();
+  }
+
+  Future<void> _clearFormAndDraft() async {
+    await OnboardingDraftStorage.clearDraft();
+    if (!mounted) return;
+    setState(() {
+      _step = 0;
+      _draftRestored = false;
+      _errorMsg = null;
+      _curpInteracted = false;
+      _rfcInteracted = false;
+      _lastAutoCurpPrefix = '';
+      _lastAutoRfcPrefix = '';
+      _birthDate = null;
+      _selectedOcupacion = null;
+      _salaryRangeId = null;
+      _loadingCp = false;
+      _cpError = null;
+      _lastQueriedCp = null;
+      _cpInfo = null;
+      _coloniaNombre = null;
+      for (final c in [
+        _nombreCtrl,
+        _segundoNombreCtrl,
+        _apPaternoCtrl,
+        _apMaternoCtrl,
+        _curpCtrl,
+        _rfcCtrl,
+        _correoCtrl,
+        _telMovilCtrl,
+        _telAltCtrl,
+        _otraOcupacionCtrl,
+        _empresaCtrl,
+        _calleCtrl,
+        _noExtCtrl,
+        _noIntCtrl,
+        _cpCtrl,
+        _paisCtrl,
+        _estadoCtrl,
+        _municipioCtrl,
+        _passwordCtrl,
+        _confirmPasswordCtrl,
+      ]) {
+        c.clear();
+      }
+    });
+    _syncWebGuard();
+  }
+
   Future<void> _loadInitialCatalogs() async {
     setState(() {
       _loadingCatalogs = true;
@@ -134,23 +345,96 @@ class _RegisterOnboardingScreenState
         repo.getGeneros(),
         repo.getNacionalidades(),
         repo.getEstadosCiviles(),
+        repo.getRangosSueldo(),
+        repo.getOcupaciones(),
       ]);
       if (!mounted) return;
+      final generos = results[0] as List<CatalogOption>;
+      final nacionalidades = results[1] as List<CatalogOption>;
+      final estadosCiviles = results[2] as List<CatalogOption>;
+      final rangos = results[3] as List<SalaryRangeOption>;
+      final ocupaciones = results[4] as List<String>;
+
       setState(() {
-        _generos = results[0];
-        _nacionalidades = results[1];
-        _estadosCiviles = results[2];
+        _generos = generos;
+        _nacionalidades = nacionalidades;
+        _estadosCiviles = estadosCiviles;
+        _rangosSueldo = rangos.isNotEmpty ? rangos : SalaryRangeOption.defaults;
+        _ocupaciones =
+            ocupaciones.isNotEmpty ? ocupaciones : OccupationCatalog.defaults;
         _generoId = _generos.isNotEmpty ? _generos.first.id : null;
-        _nacionalidadId = _nacionalidades.isNotEmpty ? _nacionalidades.first.id : null;
-        _estadoCivilId = _estadosCiviles.isNotEmpty ? _estadosCiviles.first.id : null;
+        _nacionalidadId =
+            _nacionalidades.isNotEmpty ? _nacionalidades.first.id : null;
+        _estadoCivilId =
+            _estadosCiviles.isNotEmpty ? _estadosCiviles.first.id : null;
         _loadingCatalogs = false;
       });
+      await _restoreDraftIfPresent();
     } on AppException catch (e) {
       if (!mounted) return;
       setState(() {
         _loadingCatalogs = false;
         _errorMsg = e.message;
       });
+    }
+  }
+
+  String? _selectedGenderLabel() {
+    for (final g in _generos) {
+      if (g.id == _generoId) return g.label;
+    }
+    return null;
+  }
+
+  void _updateAutoCurpAndRfc({bool updateCurp = true, bool updateRfc = true}) {
+    if (updateCurp) {
+      final newCurpPrefix = MexicanIdHelper.computeCurpPrefix(
+        primerNombre: _nombreCtrl.text,
+        segundoNombre: _segundoNombreCtrl.text,
+        apellidoPaterno: _apPaternoCtrl.text,
+        apellidoMaterno: _apMaternoCtrl.text,
+        birthDate: _birthDate,
+        generoLabel: _selectedGenderLabel(),
+      );
+      if (newCurpPrefix.isNotEmpty) {
+        final mergedCurp = MexicanIdHelper.mergePrefix(
+          currentValue: _curpCtrl.text,
+          newPrefix: newCurpPrefix,
+          previousAutoPrefix: _lastAutoCurpPrefix,
+        );
+        _lastAutoCurpPrefix = newCurpPrefix;
+        if (_curpCtrl.text != mergedCurp) {
+          _curpCtrl.value = TextEditingValue(
+            text: mergedCurp,
+            selection: TextSelection.collapsed(offset: mergedCurp.length),
+          );
+        }
+      }
+    }
+
+    if (updateRfc) {
+      final newRfcPrefix = MexicanIdHelper.computeRfcPrefix(
+        primerNombre: _nombreCtrl.text,
+        segundoNombre: _segundoNombreCtrl.text,
+        apellidoPaterno: _apPaternoCtrl.text,
+        apellidoMaterno: _apMaternoCtrl.text,
+        birthDate: _birthDate,
+        curp: _curpCtrl.text,
+      );
+      if (newRfcPrefix.isNotEmpty) {
+        final mergedRfc = MexicanIdHelper.mergePrefix(
+          currentValue: _rfcCtrl.text,
+          newPrefix: newRfcPrefix,
+          previousAutoPrefix: _lastAutoRfcPrefix,
+        );
+        _lastAutoRfcPrefix = newRfcPrefix;
+        if (_rfcCtrl.text != mergedRfc) {
+          _rfcCtrl.value = TextEditingValue(
+            text: mergedRfc,
+            selection: TextSelection.collapsed(offset: mergedRfc.length),
+          );
+        }
+      }
     }
   }
 
@@ -167,6 +451,7 @@ class _RegisterOnboardingScreenState
         _estadoCtrl.clear();
         _municipioCtrl.clear();
       });
+      _saveDraft();
       return;
     }
     if (!force && cp == _lastQueriedCp && _cpInfo != null) {
@@ -178,7 +463,8 @@ class _RegisterOnboardingScreenState
       _cpError = null;
     });
     try {
-      final info = await ref.read(bankingRepositoryProvider).consultarCodigoPostal(cp);
+      final info =
+          await ref.read(bankingRepositoryProvider).consultarCodigoPostal(cp);
       if (!mounted || _cpCtrl.text.trim() != cp) return;
       setState(() {
         _loadingCp = false;
@@ -192,6 +478,7 @@ class _RegisterOnboardingScreenState
           _cpError = 'No se encontraron colonias para este código postal.';
         }
       });
+      _saveDraft();
     } on AppException catch (e) {
       if (!mounted || _cpCtrl.text.trim() != cp) return;
       setState(() {
@@ -204,6 +491,7 @@ class _RegisterOnboardingScreenState
         _municipioCtrl.clear();
         _cpError = e.message;
       });
+      _saveDraft();
     }
   }
 
@@ -217,27 +505,43 @@ class _RegisterOnboardingScreenState
       lastDate: now,
     );
     if (picked != null) {
-      setState(() => _birthDate = picked);
+      setState(() {
+        _birthDate = picked;
+        _updateAutoCurpAndRfc();
+      });
+      _saveDraft();
     }
+  }
+
+  String _resolvedOcupacion() {
+    if (_selectedOcupacion == 'Otro') {
+      return _otraOcupacionCtrl.text.trim();
+    }
+    return (_selectedOcupacion ?? '').trim();
+  }
+
+  SalaryRangeOption? _resolvedSalaryRange() {
+    for (final r in _rangosSueldo) {
+      if (r.id == _salaryRangeId) return r;
+    }
+    return null;
   }
 
   bool _validateCurrentStep() {
     switch (_step) {
       case 0:
-        final dateErr = AppValidators.adultBirthDate(_birthDate);
-        if (!_step0Key.currentState!.validate() || dateErr != null) {
-          if (dateErr != null) {
-            setState(() => _errorMsg = dateErr);
-          }
-          return false;
-        }
-        return true;
+        setState(() {
+          _curpInteracted = true;
+          _rfcInteracted = true;
+        });
+        return _step0Key.currentState!.validate();
       case 1:
         return _step1Key.currentState!.validate();
       case 2:
         if (_cpInfo == null || _coloniaNombre == null) {
           setState(() {
-            _errorMsg = _cpError ?? 'Ingresa un código postal válido y selecciona tu colonia.';
+            _errorMsg = _cpError ??
+                'Ingresa un código postal válido y selecciona tu colonia.';
           });
           return false;
         }
@@ -254,6 +558,7 @@ class _RegisterOnboardingScreenState
       _step = target;
       _errorMsg = null;
     });
+    _saveDraft();
     if (_scrollCtrl.hasClients) {
       _scrollCtrl.animateTo(
         0,
@@ -263,9 +568,58 @@ class _RegisterOnboardingScreenState
     }
   }
 
+  Future<void> _handleAttemptExit() async {
+    if (!_hasFormProgress || _createdProfile != null) {
+      setWebLeaveGuard(false);
+      if (mounted) context.go('/login');
+      return;
+    }
+
+    final confirmLeave = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('¿Salir del registro?'),
+        content: const Text(
+          'Si sales ahora podrías perder los datos pendientes de capturar. Guardaremos tu avance temporal para que puedas retomarlo después.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Seguir llenando'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: ElevatedButton.styleFrom(minimumSize: const Size(110, 44)),
+            child: const Text('Salir'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmLeave == true && mounted) {
+      await _saveDraft();
+      setState(() => _allowLeave = true);
+      setWebLeaveGuard(false);
+      if (mounted) context.go('/login');
+    }
+  }
+
   Future<void> _submitOnboarding() async {
     setState(() => _errorMsg = null);
     if (!_validateCurrentStep()) return;
+
+    final salary = _resolvedSalaryRange();
+    if (_birthDate == null ||
+        _generoId == null ||
+        _nacionalidadId == null ||
+        _estadoCivilId == null ||
+        salary == null ||
+        _resolvedOcupacion().isEmpty ||
+        _cpInfo == null ||
+        _coloniaNombre == null) {
+      setState(() => _errorMsg = 'Completa todos los pasos obligatorios.');
+      return;
+    }
 
     final b = _birthDate!;
     final birthIso =
@@ -288,9 +642,9 @@ class _RegisterOnboardingScreenState
               correo: _correoCtrl.text,
               telefonoMovil: _telMovilCtrl.text,
               telefonoAlternativo: _telAltCtrl.text,
-              ocupacion: _ocupacionCtrl.text,
+              ocupacion: _resolvedOcupacion(),
               empresa: _empresaCtrl.text,
-              ingresoMensual: double.parse(_ingresoCtrl.text.trim()),
+              ingresoMensual: salary.valorReferencia,
               domicilio: OnboardingDomicilioInput(
                 calle: _calleCtrl.text,
                 noExterior: _noExtCtrl.text,
@@ -305,14 +659,20 @@ class _RegisterOnboardingScreenState
               password: _passwordCtrl.text,
             ),
           );
+      await OnboardingDraftStorage.clearDraft();
+      setWebLeaveGuard(false);
       if (!mounted) return;
       setState(() {
         _submitting = false;
+        _allowLeave = true;
+        _draftRestored = false;
         _createdProfile = profile;
       });
     } on ValidationException catch (e) {
       if (!mounted) return;
-      final detail = e.fieldErrors.entries.map((entry) => '${entry.key}: ${entry.value}').join('\n');
+      final detail = e.fieldErrors.entries
+          .map((entry) => '${entry.key}: ${entry.value}')
+          .join('\n');
       setState(() {
         _submitting = false;
         _errorMsg = detail.isNotEmpty ? detail : e.message;
@@ -329,131 +689,193 @@ class _RegisterOnboardingScreenState
   @override
   Widget build(BuildContext context) {
     final compact = MediaQuery.sizeOf(context).width < 600;
+    final canPopDirect = _allowLeave || !_hasFormProgress;
 
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: BanorteColors.charcoal,
-        foregroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        systemOverlayStyle: SystemUiOverlayStyle.light,
-        title: const BanorteBrandLogo(dark: true),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
-          onPressed: () => context.go('/login'),
+    return PopScope(
+      canPop: canPopDirect,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _handleAttemptExit();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          backgroundColor: BanorteColors.charcoal,
+          foregroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          systemOverlayStyle: SystemUiOverlayStyle.light,
+          title: const BanorteBrandLogo(dark: true),
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back, color: Colors.white),
+            onPressed: _handleAttemptExit,
+          ),
         ),
-      ),
-      body: _loadingCatalogs
-          ? const AppLoadingView(message: 'Cargando catálogos bancarios...')
-          : Center(
-              child: SingleChildScrollView(
-                controller: _scrollCtrl,
-                padding: EdgeInsets.all(compact ? 14 : 20),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 760),
-                  child: _createdProfile != null
-                      ? _buildSuccessCard(_createdProfile!)
-                      : Card(
-                          child: Padding(
-                            padding: EdgeInsets.all(compact ? 18 : 24),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const Text(
-                                  'Apertura de Cuenta Digital',
-                                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-                                ),
-                                const SizedBox(height: 4),
-                                const Text(
-                                  'Completa los pasos para abrir tu cuenta digital.',
-                                  style: TextStyle(color: BanorteColors.slate, fontSize: 13.5),
-                                ),
-                                const SizedBox(height: 18),
-                                _buildTopStepper(),
-                                const SizedBox(height: 16),
-                                Text(
-                                  'Paso ${_step + 1} de ${_stepTitles.length}',
-                                  style: const TextStyle(
-                                    color: BanorteColors.crimson,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
+        body: _loadingCatalogs
+            ? const AppLoadingView(message: 'Cargando catálogos bancarios...')
+            : Center(
+                child: SingleChildScrollView(
+                  controller: _scrollCtrl,
+                  padding: EdgeInsets.all(compact ? 14 : 20),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 760),
+                    child: _createdProfile != null
+                        ? _buildSuccessCard(_createdProfile!)
+                        : Card(
+                            child: Padding(
+                              padding: EdgeInsets.all(compact ? 18 : 24),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const Text(
+                                    'Apertura de Cuenta Digital',
+                                    style: TextStyle(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w800,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  _stepTitles[_step],
-                                  style: const TextStyle(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w800,
-                                    color: BanorteColors.charcoal,
+                                  const SizedBox(height: 4),
+                                  const Text(
+                                    'Completa los pasos para abrir tu cuenta digital.',
+                                    style: TextStyle(
+                                      color: BanorteColors.slate,
+                                      fontSize: 13.5,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 12),
-                                const Divider(),
-                                if (_errorMsg != null) ...[
-                                  const SizedBox(height: 14),
-                                  AppAlertBanner(
-                                    message: _errorMsg!,
-                                    isError: true,
-                                    onClose: () => setState(() => _errorMsg = null),
-                                  ),
-                                ],
-                                const SizedBox(height: 16),
-                                switch (_step) {
-                                  0 => _buildStep0(),
-                                  1 => _buildStep1(),
-                                  2 => _buildStep2(),
-                                  _ => _buildStep3(),
-                                },
-                                const SizedBox(height: 20),
-                                Row(
-                                  children: [
-                                    if (_step > 0) ...[
-                                      OutlinedButton(
-                                        onPressed:
-                                            _submitting ? null : () => _goToStep(_step - 1),
-                                        child: const Text('Atrás'),
+                                  if (_draftRestored) ...[
+                                    const SizedBox(height: 12),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 8,
                                       ),
-                                      const SizedBox(width: 12),
-                                    ],
-                                    Expanded(
-                                      child: ElevatedButton(
-                                        onPressed: _submitting
-                                            ? null
-                                            : () {
-                                                setState(() => _errorMsg = null);
-                                                if (_step < _stepTitles.length - 1) {
-                                                  if (_validateCurrentStep()) {
-                                                    _goToStep(_step + 1);
-                                                  }
-                                                } else {
-                                                  _submitOnboarding();
-                                                }
-                                              },
-                                        child: _submitting
-                                            ? const SizedBox(
-                                                width: 20,
-                                                height: 20,
-                                                child: CircularProgressIndicator(
-                                                  strokeWidth: 2.5,
-                                                  color: Colors.white,
-                                                ),
-                                              )
-                                            : Text(
-                                                _step == _stepTitles.length - 1
-                                                    ? 'Finalizar registro'
-                                                    : 'Continuar',
+                                      decoration: BoxDecoration(
+                                        color: BanorteColors.infoSoft,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: BanorteColors.info
+                                              .withValues(alpha: 0.35),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.restore,
+                                            size: 18,
+                                            color: BanorteColors.info,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          const Expanded(
+                                            child: Text(
+                                              'Se restauró tu avance temporal.',
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: BanorteColors.charcoal,
                                               ),
+                                            ),
+                                          ),
+                                          TextButton(
+                                            onPressed: _clearFormAndDraft,
+                                            child: const Text('Limpiar'),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ],
-                                ),
-                              ],
+                                  const SizedBox(height: 18),
+                                  _buildTopStepper(),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    'Paso ${_step + 1} de ${_stepTitles.length}',
+                                    style: const TextStyle(
+                                      color: BanorteColors.crimson,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    _stepTitles[_step],
+                                    style: const TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w800,
+                                      color: BanorteColors.charcoal,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  const Divider(),
+                                  if (_errorMsg != null) ...[
+                                    const SizedBox(height: 14),
+                                    AppAlertBanner(
+                                      message: _errorMsg!,
+                                      isError: true,
+                                      onClose: () =>
+                                          setState(() => _errorMsg = null),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 16),
+                                  switch (_step) {
+                                    0 => _buildStep0(),
+                                    1 => _buildStep1(),
+                                    2 => _buildStep2(),
+                                    _ => _buildStep3(),
+                                  },
+                                  const SizedBox(height: 20),
+                                  Row(
+                                    children: [
+                                      if (_step > 0) ...[
+                                        OutlinedButton(
+                                          onPressed: _submitting
+                                              ? null
+                                              : () => _goToStep(_step - 1),
+                                          child: const Text('Atrás'),
+                                        ),
+                                        const SizedBox(width: 12),
+                                      ],
+                                      Expanded(
+                                        child: ElevatedButton(
+                                          onPressed: _submitting
+                                              ? null
+                                              : () {
+                                                  setState(
+                                                      () => _errorMsg = null);
+                                                  if (_step <
+                                                      _stepTitles.length - 1) {
+                                                    if (_validateCurrentStep()) {
+                                                      _goToStep(_step + 1);
+                                                    }
+                                                  } else {
+                                                    _submitOnboarding();
+                                                  }
+                                                },
+                                          child: _submitting
+                                              ? const SizedBox(
+                                                  width: 20,
+                                                  height: 20,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                    strokeWidth: 2.5,
+                                                    color: Colors.white,
+                                                  ),
+                                                )
+                                              : Text(
+                                                  _step ==
+                                                          _stepTitles.length - 1
+                                                      ? 'Finalizar registro'
+                                                      : 'Continuar',
+                                                ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
+                  ),
                 ),
               ),
-            ),
+      ),
     );
   }
 
@@ -466,7 +888,9 @@ class _RegisterOnboardingScreenState
               child: Container(
                 height: 2.5,
                 margin: const EdgeInsets.symmetric(horizontal: 6),
-                color: i <= _step ? BanorteColors.crimson : BanorteColors.cardBorder,
+                color: i <= _step
+                    ? BanorteColors.crimson
+                    : BanorteColors.cardBorder,
               ),
             ),
           _buildStepCircle(i),
@@ -485,7 +909,9 @@ class _RegisterOnboardingScreenState
       alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: (completed || active) ? BanorteColors.crimson : BanorteColors.surfaceBg,
+        color: (completed || active)
+            ? BanorteColors.crimson
+            : BanorteColors.surfaceBg,
         border: Border.all(
           color: active
               ? BanorteColors.crimsonSoft
@@ -527,83 +953,196 @@ class _RegisterOnboardingScreenState
       child: Column(
         children: [
           TextFormField(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             controller: _nombreCtrl,
-            decoration: const InputDecoration(labelText: 'Primer nombre *'),
+            maxLength: 50,
+            onChanged: (_) {
+              _updateAutoCurpAndRfc();
+              _saveDraft();
+            },
+            decoration: const InputDecoration(
+              labelText: 'Primer nombre *',
+              counterText: '',
+            ),
             validator: (v) => AppValidators.personName(v, 'El primer nombre'),
           ),
           const SizedBox(height: 12),
           TextFormField(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             controller: _segundoNombreCtrl,
-            decoration: const InputDecoration(labelText: 'Segundo nombre (opcional)'),
-            validator: (v) => AppValidators.personName(v, 'El segundo nombre', optional: true),
+            maxLength: 50,
+            onChanged: (_) {
+              _updateAutoCurpAndRfc();
+              _saveDraft();
+            },
+            decoration: const InputDecoration(
+              labelText: 'Segundo nombre (opcional)',
+              counterText: '',
+            ),
+            validator: (v) =>
+                AppValidators.personName(v, 'El segundo nombre', optional: true),
           ),
           const SizedBox(height: 12),
           TextFormField(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             controller: _apPaternoCtrl,
-            decoration: const InputDecoration(labelText: 'Apellido paterno *'),
-            validator: (v) => AppValidators.personName(v, 'El apellido paterno'),
+            maxLength: 50,
+            onChanged: (_) {
+              _updateAutoCurpAndRfc();
+              _saveDraft();
+            },
+            decoration: const InputDecoration(
+              labelText: 'Apellido paterno *',
+              counterText: '',
+            ),
+            validator: (v) =>
+                AppValidators.personName(v, 'El apellido paterno'),
           ),
           const SizedBox(height: 12),
           TextFormField(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             controller: _apMaternoCtrl,
-            decoration: const InputDecoration(labelText: 'Apellido materno *'),
-            validator: (v) => AppValidators.personName(v, 'El apellido materno'),
+            maxLength: 50,
+            onChanged: (_) {
+              _updateAutoCurpAndRfc();
+              _saveDraft();
+            },
+            decoration: const InputDecoration(
+              labelText: 'Apellido materno *',
+              counterText: '',
+            ),
+            validator: (v) =>
+                AppValidators.personName(v, 'El apellido materno'),
           ),
           const SizedBox(height: 12),
-          InkWell(
-            onTap: _pickBirthDate,
-            child: InputDecorator(
-              decoration: const InputDecoration(
-                labelText: 'Fecha de nacimiento *',
-                prefixIcon: Icon(Icons.cake_outlined),
+          FormField<DateTime>(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            key: ValueKey(_birthDate?.millisecondsSinceEpoch),
+            initialValue: _birthDate,
+            validator: (_) => AppValidators.adultBirthDate(_birthDate),
+            builder: (field) => InkWell(
+              onTap: () async {
+                await _pickBirthDate();
+                field.didChange(_birthDate);
+              },
+              child: InputDecorator(
+                decoration: InputDecoration(
+                  labelText: 'Fecha de nacimiento *',
+                  prefixIcon: const Icon(Icons.cake_outlined),
+                  errorText: field.errorText,
+                ),
+                child: Text(birthLabel),
               ),
-              child: Text(birthLabel),
             ),
           ),
           const SizedBox(height: 12),
-          TextFormField(
-            controller: _curpCtrl,
-            textCapitalization: TextCapitalization.characters,
-            maxLength: 18,
-            decoration: const InputDecoration(labelText: 'CURP (18 caracteres) *', counterText: ''),
-            validator: AppValidators.curp,
-          ),
-          const SizedBox(height: 12),
-          TextFormField(
-            controller: _rfcCtrl,
-            textCapitalization: TextCapitalization.characters,
-            maxLength: 13,
-            decoration: const InputDecoration(labelText: 'RFC (12 o 13 caracteres) *', counterText: ''),
-            validator: AppValidators.rfc,
-          ),
-          const SizedBox(height: 12),
           DropdownButtonFormField<int>(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             initialValue: _generoId,
             decoration: const InputDecoration(labelText: 'Género *'),
             items: _generos
                 .map((o) => DropdownMenuItem(value: o.id, child: Text(o.label)))
                 .toList(),
-            onChanged: (v) => setState(() => _generoId = v),
+            onChanged: (v) {
+              setState(() {
+                _generoId = v;
+                _updateAutoCurpAndRfc();
+              });
+              _saveDraft();
+            },
             validator: (v) => v == null ? 'Obligatorio' : null,
           ),
           const SizedBox(height: 12),
+          TextFormField(
+            autovalidateMode: _curpInteracted
+                ? AutovalidateMode.onUserInteraction
+                : AutovalidateMode.disabled,
+            controller: _curpCtrl,
+            textCapitalization: TextCapitalization.characters,
+            inputFormatters: [_UpperCaseTextFormatter()],
+            maxLength: 18,
+            onChanged: (value) {
+              if (!_curpInteracted) {
+                setState(() => _curpInteracted = true);
+              }
+              if (RegExp(r'^[A-Za-z]{4}\d{6}').hasMatch(value.trim())) {
+                _updateAutoCurpAndRfc(updateCurp: false, updateRfc: true);
+              }
+              _saveDraft();
+            },
+            decoration: const InputDecoration(
+              labelText: 'CURP (18 caracteres) *',
+              helperText:
+                  'Se autocompleta el inicio con tus datos; completa los últimos dígitos.',
+              helperMaxLines: 2,
+              counterText: '',
+            ),
+            validator: (v) {
+              final base = AppValidators.curp(v);
+              if (base != null) return base;
+              return MexicanIdHelper.validateCurpMatchesBirthDate(
+                v ?? '',
+                _birthDate,
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            autovalidateMode: _rfcInteracted
+                ? AutovalidateMode.onUserInteraction
+                : AutovalidateMode.disabled,
+            controller: _rfcCtrl,
+            textCapitalization: TextCapitalization.characters,
+            inputFormatters: [_UpperCaseTextFormatter()],
+            maxLength: 13,
+            onChanged: (_) {
+              if (!_rfcInteracted) {
+                setState(() => _rfcInteracted = true);
+              }
+              _saveDraft();
+            },
+            decoration: const InputDecoration(
+              labelText: 'RFC (12 o 13 caracteres) *',
+              helperText:
+                  'Se autocompleta con tu CURP/datos; agrega tu homoclave (3 caracteres).',
+              helperMaxLines: 2,
+              counterText: '',
+            ),
+            validator: (v) {
+              final base = AppValidators.rfc(v);
+              if (base != null) return base;
+              return MexicanIdHelper.validateRfcMatchesCurp(
+                v ?? '',
+                _curpCtrl.text,
+              );
+            },
+          ),
+          const SizedBox(height: 12),
           DropdownButtonFormField<int>(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             initialValue: _nacionalidadId,
             decoration: const InputDecoration(labelText: 'Nacionalidad *'),
             items: _nacionalidades
                 .map((o) => DropdownMenuItem(value: o.id, child: Text(o.label)))
                 .toList(),
-            onChanged: (v) => setState(() => _nacionalidadId = v),
+            onChanged: (v) {
+              setState(() => _nacionalidadId = v);
+              _saveDraft();
+            },
             validator: (v) => v == null ? 'Obligatorio' : null,
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<int>(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             initialValue: _estadoCivilId,
             decoration: const InputDecoration(labelText: 'Estado civil *'),
             items: _estadosCiviles
                 .map((o) => DropdownMenuItem(value: o.id, child: Text(o.label)))
                 .toList(),
-            onChanged: (v) => setState(() => _estadoCivilId = v),
+            onChanged: (v) {
+              setState(() => _estadoCivilId = v);
+              _saveDraft();
+            },
             validator: (v) => v == null ? 'Obligatorio' : null,
           ),
         ],
@@ -617,47 +1156,124 @@ class _RegisterOnboardingScreenState
       child: Column(
         children: [
           TextFormField(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             controller: _correoCtrl,
             keyboardType: TextInputType.emailAddress,
-            decoration: const InputDecoration(labelText: 'Correo electrónico *'),
+            maxLength: 100,
+            onChanged: (_) => _saveDraft(),
+            decoration: const InputDecoration(
+              labelText: 'Correo electrónico *',
+              counterText: '',
+            ),
             validator: AppValidators.email,
           ),
           const SizedBox(height: 12),
           TextFormField(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             controller: _telMovilCtrl,
             keyboardType: TextInputType.phone,
             maxLength: 10,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: const InputDecoration(labelText: 'Teléfono móvil (10 dígitos) *', counterText: ''),
+            onChanged: (_) => _saveDraft(),
+            decoration: const InputDecoration(
+              labelText: 'Teléfono móvil (10 dígitos) *',
+              counterText: '',
+            ),
             validator: AppValidators.phone10,
           ),
           const SizedBox(height: 12),
           TextFormField(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             controller: _telAltCtrl,
             keyboardType: TextInputType.phone,
             maxLength: 10,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: const InputDecoration(labelText: 'Teléfono alternativo (opcional)', counterText: ''),
+            onChanged: (_) => _saveDraft(),
+            decoration: const InputDecoration(
+              labelText: 'Teléfono alternativo (opcional)',
+              counterText: '',
+            ),
             validator: (v) => AppValidators.phone10(v, optional: true),
           ),
           const SizedBox(height: 12),
-          TextFormField(
-            controller: _ocupacionCtrl,
-            decoration: const InputDecoration(labelText: 'Ocupación *'),
-            validator: (v) => AppValidators.requiredText(v, 'La ocupación', max: 100),
+          DropdownButtonFormField<String>(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            key: ValueKey('oc_${_ocupaciones.length}_$_selectedOcupacion'),
+            initialValue: _ocupaciones.contains(_selectedOcupacion)
+                ? _selectedOcupacion
+                : null,
+            isExpanded: true,
+            decoration:
+                const InputDecoration(labelText: 'Ocupación / Tipo de trabajo *'),
+            hint: const Text('Selecciona tu ocupación'),
+            items: _ocupaciones
+                .map((o) => DropdownMenuItem(value: o, child: Text(o)))
+                .toList(),
+            onChanged: (v) {
+              setState(() => _selectedOcupacion = v);
+              _saveDraft();
+            },
+            validator: (v) =>
+                (v == null || v.isEmpty) ? 'Selecciona tu ocupación.' : null,
           ),
+          if (_selectedOcupacion == 'Otro') ...[
+            const SizedBox(height: 12),
+            TextFormField(
+              autovalidateMode: AutovalidateMode.onUserInteraction,
+              controller: _otraOcupacionCtrl,
+              maxLength: 100,
+              onChanged: (_) => _saveDraft(),
+              decoration: const InputDecoration(
+                labelText: 'Especifica tu ocupación *',
+                counterText: '',
+              ),
+              validator: (v) => AppValidators.requiredText(
+                v,
+                'La ocupación',
+                min: 2,
+                max: 100,
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           TextFormField(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             controller: _empresaCtrl,
-            decoration: const InputDecoration(labelText: 'Empresa o institución *'),
-            validator: (v) => AppValidators.requiredText(v, 'La empresa', max: 250),
+            maxLength: 250,
+            onChanged: (_) => _saveDraft(),
+            decoration: const InputDecoration(
+              labelText: 'Empresa o institución *',
+              counterText: '',
+            ),
+            validator: (v) =>
+                AppValidators.requiredText(v, 'La empresa', max: 250),
           ),
           const SizedBox(height: 12),
-          TextFormField(
-            controller: _ingresoCtrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Ingreso mensual (MXN) *'),
-            validator: (v) => AppValidators.amount(v, min: 0.01, max: 99999999),
+          DropdownButtonFormField<int>(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            key: ValueKey('sal_${_rangosSueldo.length}_$_salaryRangeId'),
+            initialValue:
+                _rangosSueldo.any((r) => r.id == _salaryRangeId)
+                    ? _salaryRangeId
+                    : null,
+            isExpanded: true,
+            decoration:
+                const InputDecoration(labelText: 'Rango de sueldo mensual (MXN) *'),
+            hint: const Text('Selecciona tu rango salarial'),
+            items: _rangosSueldo
+                .map(
+                  (r) => DropdownMenuItem(
+                    value: r.id,
+                    child: Text(r.etiqueta),
+                  ),
+                )
+                .toList(),
+            onChanged: (v) {
+              setState(() => _salaryRangeId = v);
+              _saveDraft();
+            },
+            validator: (v) =>
+                v == null ? 'Selecciona tu rango de sueldo.' : null,
           ),
         ],
       ),
@@ -673,6 +1289,7 @@ class _RegisterOnboardingScreenState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           TextFormField(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             controller: _cpCtrl,
             keyboardType: TextInputType.number,
             maxLength: 5,
@@ -680,7 +1297,8 @@ class _RegisterOnboardingScreenState
             onChanged: _lookupPostalCode,
             decoration: InputDecoration(
               labelText: 'Código postal (5 dígitos) *',
-              helperText: 'Al ingresar 5 dígitos se completan estado, municipio y colonias.',
+              helperText:
+                  'Al ingresar 5 dígitos se completan estado, municipio y colonias.',
               helperMaxLines: 2,
               counterText: '',
               suffixIcon: _loadingCp
@@ -742,8 +1360,10 @@ class _RegisterOnboardingScreenState
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             key: ValueKey('${_lastQueriedCp ?? ''}_${colonias.length}'),
-            initialValue: colonias.contains(_coloniaNombre) ? _coloniaNombre : null,
+            initialValue:
+                colonias.contains(_coloniaNombre) ? _coloniaNombre : null,
             isExpanded: true,
             decoration: const InputDecoration(labelText: 'Colonia *'),
             hint: Text(
@@ -756,31 +1376,59 @@ class _RegisterOnboardingScreenState
                 .toList(),
             onChanged: colonias.isEmpty
                 ? null
-                : (v) => setState(() => _coloniaNombre = v),
+                : (v) {
+                    setState(() => _coloniaNombre = v);
+                    _saveDraft();
+                  },
             validator: (v) =>
                 (v == null || v.isEmpty) ? 'Selecciona una colonia.' : null,
           ),
           const SizedBox(height: 12),
           TextFormField(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             controller: _calleCtrl,
-            decoration: const InputDecoration(labelText: 'Calle *'),
-            validator: (v) => AppValidators.requiredText(v, 'La calle', max: 100),
+            maxLength: 100,
+            onChanged: (_) => _saveDraft(),
+            decoration: const InputDecoration(
+              labelText: 'Calle *',
+              counterText: '',
+            ),
+            validator: (v) =>
+                AppValidators.requiredText(v, 'La calle', max: 100),
           ),
           const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
                 child: TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _noExtCtrl,
-                  decoration: const InputDecoration(labelText: 'No. exterior *'),
-                  validator: (v) => AppValidators.requiredText(v, 'No. exterior', max: 10),
+                  maxLength: 10,
+                  onChanged: (_) => _saveDraft(),
+                  decoration: const InputDecoration(
+                    labelText: 'No. exterior *',
+                    counterText: '',
+                  ),
+                  validator: (v) =>
+                      AppValidators.requiredText(v, 'No. exterior', max: 10),
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _noIntCtrl,
-                  decoration: const InputDecoration(labelText: 'No. interior'),
+                  maxLength: 10,
+                  onChanged: (_) => _saveDraft(),
+                  decoration: const InputDecoration(
+                    labelText: 'No. interior',
+                    counterText: '',
+                  ),
+                  validator: (v) => AppValidators.optionalMaxLength(
+                    v,
+                    'No. interior',
+                    max: 10,
+                  ),
                 ),
               ),
             ],
@@ -794,41 +1442,75 @@ class _RegisterOnboardingScreenState
     return Form(
       key: _step3Key,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextFormField(
-            controller: _passwordCtrl,
-            obscureText: _obscurePass,
-            decoration: InputDecoration(
-              labelText: 'Contraseña de acceso *',
-              helperText: 'Min 8 caracteres: mayúscula, minúscula, número y símbolo.',
-              helperMaxLines: 2,
-              suffixIcon: IconButton(
-                onPressed: () => setState(() => _obscurePass = !_obscurePass),
-                icon: Icon(
-                  _obscurePass ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+          NoPastePasswordField(
+            onPasteBlocked: () => showNoPasteNotice(context),
+            child: TextFormField(
+              autovalidateMode: AutovalidateMode.onUserInteraction,
+              controller: _passwordCtrl,
+              obscureText: _obscurePass,
+              enableInteractiveSelection: false,
+              contextMenuBuilder: null,
+              inputFormatters: [
+                NoPasteTextInputFormatter(
+                  onPasteBlocked: () => showNoPasteNotice(context),
+                ),
+              ],
+              onChanged: (_) {
+                setState(() {});
+                _syncWebGuard();
+              },
+              decoration: InputDecoration(
+                labelText: 'Contraseña de acceso *',
+                helperText:
+                    'Mín. 8 caracteres: mayúscula, minúscula, número y símbolo. No se permite pegar.',
+                helperMaxLines: 2,
+                suffixIcon: IconButton(
+                  onPressed: () =>
+                      setState(() => _obscurePass = !_obscurePass),
+                  icon: Icon(
+                    _obscurePass
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                  ),
                 ),
               ),
+              validator: AppValidators.strongPassword,
             ),
-            validator: AppValidators.strongPassword,
           ),
+          const SizedBox(height: 10),
+          PasswordRequirementsView(password: _passwordCtrl.text),
           const SizedBox(height: 14),
-          TextFormField(
-            controller: _confirmPasswordCtrl,
-            obscureText: _obscureConfirmPass,
-            decoration: InputDecoration(
-              labelText: 'Confirmar contraseña *',
-              suffixIcon: IconButton(
-                onPressed: () =>
-                    setState(() => _obscureConfirmPass = !_obscureConfirmPass),
-                icon: Icon(
-                  _obscureConfirmPass
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
+          NoPastePasswordField(
+            onPasteBlocked: () => showNoPasteNotice(context),
+            child: TextFormField(
+              autovalidateMode: AutovalidateMode.onUserInteraction,
+              controller: _confirmPasswordCtrl,
+              obscureText: _obscureConfirmPass,
+              enableInteractiveSelection: false,
+              contextMenuBuilder: null,
+              inputFormatters: [
+                NoPasteTextInputFormatter(
+                  onPasteBlocked: () => showNoPasteNotice(context),
+                ),
+              ],
+              onChanged: (_) => _syncWebGuard(),
+              decoration: InputDecoration(
+                labelText: 'Confirmar contraseña *',
+                suffixIcon: IconButton(
+                  onPressed: () => setState(
+                      () => _obscureConfirmPass = !_obscureConfirmPass),
+                  icon: Icon(
+                    _obscureConfirmPass
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                  ),
                 ),
               ),
+              validator: (v) =>
+                  AppValidators.confirmPassword(v, _passwordCtrl.text),
             ),
-            validator: (v) =>
-                AppValidators.confirmPassword(v, _passwordCtrl.text),
           ),
         ],
       ),
@@ -849,7 +1531,11 @@ class _RegisterOnboardingScreenState
                 color: BanorteColors.successSoft,
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.check_circle, color: BanorteColors.success, size: 36),
+              child: const Icon(
+                Icons.check_circle,
+                color: BanorteColors.success,
+                size: 36,
+              ),
             ),
             const SizedBox(height: 16),
             const Text(
@@ -877,15 +1563,24 @@ class _RegisterOnboardingScreenState
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Cuenta asignada:', style: TextStyle(color: BanorteColors.slate)),
-                        Text(cuenta.numeroCuenta, style: const TextStyle(fontWeight: FontWeight.w800)),
+                        const Text(
+                          'Cuenta asignada:',
+                          style: TextStyle(color: BanorteColors.slate),
+                        ),
+                        Text(
+                          cuenta.numeroCuenta,
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 8),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Estatus:', style: TextStyle(color: BanorteColors.slate)),
+                        const Text(
+                          'Estatus:',
+                          style: TextStyle(color: BanorteColors.slate),
+                        ),
                         StatusBadge.fromStatus(cuenta.estatus),
                       ],
                     ),
@@ -895,12 +1590,26 @@ class _RegisterOnboardingScreenState
             ],
             const SizedBox(height: 22),
             ElevatedButton(
-              onPressed: () => context.go('/login'),
+              onPressed: () {
+                setWebLeaveGuard(false);
+                context.go('/login');
+              },
               child: const Text('Ir a iniciar sesión'),
             ),
           ],
         ),
       ),
     );
+  }
+}
+
+class _UpperCaseTextFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final upper = newValue.text.toUpperCase();
+    return newValue.copyWith(text: upper);
   }
 }

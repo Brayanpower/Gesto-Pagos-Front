@@ -20,6 +20,16 @@ class BankingModels {
     return CatalogOption(id: id, label: label);
   }
 
+  static SalaryRangeOption salaryRangeFromJson(Map<String, dynamic> json) {
+    return SalaryRangeOption(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      etiqueta: json['etiqueta']?.toString().trim() ?? '',
+      minimo: _toDouble(json['minimo']) ?? 2000.0,
+      maximo: _toDouble(json['maximo']),
+      valorReferencia: _toDouble(json['valorReferencia']) ?? 2000.0,
+    );
+  }
+
   static CuentaAhorro cuentaFromJson(Map<String, dynamic> json) {
     return CuentaAhorro(
       id: (json['id'] as num?)?.toInt() ?? 0,

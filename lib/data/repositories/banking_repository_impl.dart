@@ -52,6 +52,34 @@ class BankingRepositoryImpl implements BankingRepository {
   }
 
   @override
+  Future<List<SalaryRangeOption>> getRangosSueldo() async {
+    try {
+      final rows = await _remote.fetchCatalogList(ApiEndpoints.catalogoRangosSueldo);
+      final parsed = rows
+          .map(BankingModels.salaryRangeFromJson)
+          .where((r) => r.etiqueta.isNotEmpty)
+          .toList();
+      return parsed.isNotEmpty ? parsed : SalaryRangeOption.defaults;
+    } catch (_) {
+      return SalaryRangeOption.defaults;
+    }
+  }
+
+  @override
+  Future<List<String>> getOcupaciones() async {
+    try {
+      final rows = await _remote.fetchCatalogList(ApiEndpoints.catalogoOcupaciones);
+      final parsed = rows
+          .map((e) => e['nombre']?.toString().trim() ?? '')
+          .where((s) => s.isNotEmpty)
+          .toList();
+      return parsed.isNotEmpty ? parsed : OccupationCatalog.defaults;
+    } catch (_) {
+      return OccupationCatalog.defaults;
+    }
+  }
+
+  @override
   Future<PostalCodeInfo> consultarCodigoPostal(String cp) async {
     final json = await _remote.consultarCodigoPostal(cp);
     return BankingModels.postalCodeFromJson(json);
