@@ -272,6 +272,7 @@ class _MfaVerifyScreenState extends ConsumerState<MfaVerifyScreen> {
                         const SizedBox(height: 16),
                       ],
                       TextFormField(
+                        autovalidateMode: AutovalidateMode.onUserInteraction,
                         controller: _codeCtrl,
                         keyboardType: TextInputType.number,
                         maxLength: 6,

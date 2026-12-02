@@ -8,6 +8,87 @@ class CatalogOption {
   final String label;
 }
 
+class SalaryRangeOption {
+  const SalaryRangeOption({
+    required this.id,
+    required this.etiqueta,
+    required this.minimo,
+    this.maximo,
+    required this.valorReferencia,
+  });
+
+  final int id;
+  final String etiqueta;
+  final double minimo;
+  final double? maximo;
+  final double valorReferencia;
+
+  static const List<SalaryRangeOption> defaults = [
+    SalaryRangeOption(
+      id: 1,
+      etiqueta: '\$2,000 - \$5,000 MXN',
+      minimo: 2000,
+      maximo: 5000,
+      valorReferencia: 3500,
+    ),
+    SalaryRangeOption(
+      id: 2,
+      etiqueta: '\$5,000 - \$10,000 MXN',
+      minimo: 5000,
+      maximo: 10000,
+      valorReferencia: 7500,
+    ),
+    SalaryRangeOption(
+      id: 3,
+      etiqueta: '\$10,000 - \$15,000 MXN',
+      minimo: 10000,
+      maximo: 15000,
+      valorReferencia: 12500,
+    ),
+    SalaryRangeOption(
+      id: 4,
+      etiqueta: '\$15,000 - \$25,000 MXN',
+      minimo: 15000,
+      maximo: 25000,
+      valorReferencia: 20000,
+    ),
+    SalaryRangeOption(
+      id: 5,
+      etiqueta: '\$25,000 - \$50,000 MXN',
+      minimo: 25000,
+      maximo: 50000,
+      valorReferencia: 37500,
+    ),
+    SalaryRangeOption(
+      id: 6,
+      etiqueta: 'Más de \$50,000 MXN',
+      minimo: 50000.01,
+      maximo: null,
+      valorReferencia: 60000,
+    ),
+  ];
+}
+
+class OccupationCatalog {
+  OccupationCatalog._();
+
+  static const List<String> defaults = [
+    'Empleado sector privado',
+    'Empleado sector público / Gobierno',
+    'Comerciante / Negocio propio',
+    'Profesionista independiente / Freelance',
+    'Empresario / Socio',
+    'Ingeniería / Tecnología',
+    'Profesional de la salud',
+    'Docente / Investigador',
+    'Estudiante',
+    'Trabajador agrícola / ganadero',
+    'Jubilado / Pensionado',
+    'Hogar / Ama de casa',
+    'Otro',
+  ];
+}
+
 class CuentaAhorro {
   const CuentaAhorro({
     required this.id,

@@ -8,6 +8,8 @@ abstract class BankingRepository {
   Future<List<CatalogOption>> getEstadosPorPais(int paisId);
   Future<List<CatalogOption>> getMunicipiosPorEstado(int estadoId);
   Future<List<CatalogOption>> getColoniasPorMunicipio(int municipioId);
+  Future<List<SalaryRangeOption>> getRangosSueldo();
+  Future<List<String>> getOcupaciones();
   Future<PostalCodeInfo> consultarCodigoPostal(String cp);
 
   Future<ClienteProfile> registrarCliente(OnboardingInput input);

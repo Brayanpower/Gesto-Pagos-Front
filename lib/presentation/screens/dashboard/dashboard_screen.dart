@@ -917,15 +917,25 @@ class _RejectReasonDialogState extends State<_RejectReasonDialog> {
       content: Form(
         key: _formKey,
         child: TextFormField(
+          autovalidateMode: AutovalidateMode.onUserInteraction,
           controller: _ctrl,
           maxLines: 3,
+          maxLength: 255,
           decoration: const InputDecoration(
             labelText: 'Motivo u observación obligatoria',
             hintText: 'Ej. CURP o domicilio inconsistente',
+            counterText: '',
           ),
-          validator: (v) => (v == null || v.trim().length < 5)
-              ? 'Indica el motivo del rechazo (mínimo 5 caracteres).'
-              : null,
+          validator: (v) {
+            final trimmed = v?.trim() ?? '';
+            if (trimmed.length < 5) {
+              return 'Indica el motivo del rechazo (mínimo 5 caracteres).';
+            }
+            if (trimmed.length > 255) {
+              return 'La observación no debe exceder 255 caracteres.';
+            }
+            return null;
+          },
         ),
       ),
       actions: [
@@ -1002,6 +1012,7 @@ class _AdminAccountDialogState extends State<_AdminAccountDialog> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 DropdownButtonFormField<String>(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   initialValue: _selectedStatus,
                   decoration:
                       const InputDecoration(labelText: 'Estatus operativo *'),
@@ -1016,9 +1027,13 @@ class _AdminAccountDialogState extends State<_AdminAccountDialog> {
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _saldoCtrl,
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[\d.]')),
+                  ],
                   decoration: const InputDecoration(
                     labelText: 'Saldo de la cuenta (MXN) *',
                     prefixText: '\$ ',
@@ -1026,24 +1041,32 @@ class _AdminAccountDialogState extends State<_AdminAccountDialog> {
                   validator: (v) => AppValidators.amount(
                     v,
                     min: 0,
-                    max: 99999999,
+                    max: 9999999999999.99,
                     allowZero: true,
+                    maxIntegerDigits: 13,
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _obsCtrl,
                   maxLines: 2,
+                  maxLength: 255,
                   decoration: const InputDecoration(
                     labelText: 'Observación administrativa',
                     hintText: 'Ej. Activación / ajuste de saldo autorizado',
+                    counterText: '',
                   ),
                   validator: (v) {
-                    if (_selectedStatus == 'RECHAZADA' &&
-                        (v == null || v.trim().length < 5)) {
+                    final trimmed = v?.trim() ?? '';
+                    if (_selectedStatus == 'RECHAZADA' && trimmed.length < 5) {
                       return 'Indica motivo de rechazo (mín. 5 caracteres).';
                     }
-                    return null;
+                    return AppValidators.optionalMaxLength(
+                      v,
+                      'La observación',
+                      max: 255,
+                    );
                   },
                 ),
               ],
@@ -1144,45 +1167,67 @@ class _AdminEditClientDialogState extends State<_AdminEditClientDialog> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _nombreCtrl,
-                  decoration: const InputDecoration(labelText: 'Primer nombre *'),
+                  maxLength: 50,
+                  decoration: const InputDecoration(
+                    labelText: 'Primer nombre *',
+                    counterText: '',
+                  ),
                   validator: (v) =>
                       AppValidators.personName(v, 'El primer nombre'),
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _segundoCtrl,
+                  maxLength: 50,
                   decoration: const InputDecoration(
-                      labelText: 'Segundo nombre (opcional)'),
+                    labelText: 'Segundo nombre (opcional)',
+                    counterText: '',
+                  ),
                   validator: (v) => AppValidators.personName(
                       v, 'El segundo nombre', optional: true),
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _patCtrl,
-                  decoration:
-                      const InputDecoration(labelText: 'Apellido paterno *'),
+                  maxLength: 50,
+                  decoration: const InputDecoration(
+                    labelText: 'Apellido paterno *',
+                    counterText: '',
+                  ),
                   validator: (v) =>
                       AppValidators.personName(v, 'El apellido paterno'),
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _matCtrl,
-                  decoration:
-                      const InputDecoration(labelText: 'Apellido materno *'),
+                  maxLength: 50,
+                  decoration: const InputDecoration(
+                    labelText: 'Apellido materno *',
+                    counterText: '',
+                  ),
                   validator: (v) =>
                       AppValidators.personName(v, 'El apellido materno'),
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _correoCtrl,
                   keyboardType: TextInputType.emailAddress,
-                  decoration:
-                      const InputDecoration(labelText: 'Correo electrónico *'),
+                  maxLength: 100,
+                  decoration: const InputDecoration(
+                    labelText: 'Correo electrónico *',
+                    counterText: '',
+                  ),
                   validator: AppValidators.email,
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _telCtrl,
                   keyboardType: TextInputType.phone,
                   maxLength: 10,
@@ -1195,27 +1240,45 @@ class _AdminEditClientDialogState extends State<_AdminEditClientDialog> {
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _ocupCtrl,
-                  decoration: const InputDecoration(labelText: 'Ocupación *'),
+                  maxLength: 100,
+                  decoration: const InputDecoration(
+                    labelText: 'Ocupación *',
+                    counterText: '',
+                  ),
                   validator: (v) =>
                       AppValidators.requiredText(v, 'La ocupación', max: 100),
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _empCtrl,
-                  decoration: const InputDecoration(labelText: 'Empresa *'),
+                  maxLength: 250,
+                  decoration: const InputDecoration(
+                    labelText: 'Empresa *',
+                    counterText: '',
+                  ),
                   validator: (v) =>
                       AppValidators.requiredText(v, 'La empresa', max: 250),
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _ingCtrl,
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[\d.]')),
+                  ],
                   decoration:
                       const InputDecoration(labelText: 'Ingreso mensual (MXN) *'),
-                  validator: (v) =>
-                      AppValidators.amount(v, min: 0.01, max: 99999999),
+                  validator: (v) => AppValidators.amount(
+                    v,
+                    min: 0.01,
+                    max: 9999999999999.99,
+                    maxIntegerDigits: 13,
+                  ),
                 ),
               ],
             ),

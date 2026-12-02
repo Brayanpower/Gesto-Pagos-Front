@@ -5,6 +5,8 @@ import '../../../core/theme/banorte_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/validators.dart';
 import '../../../core/widgets/app_feedback.dart';
+import '../../../core/widgets/no_paste_password_field.dart';
+import '../../../core/widgets/password_requirements_view.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/banking_provider.dart';
@@ -25,7 +27,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
 
     if (result == null || !mounted) return;
-    await ref.read(bankingProvider.notifier).cambiarMiPassword(
+    await ref
+        .read(bankingProvider.notifier)
+        .cambiarMiPassword(
           passwordActual: result.actual,
           nuevaPassword: result.nueva,
         );
@@ -84,7 +88,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 AppAlertBanner(
                   message: banking.actionMessage!,
                   isError: false,
-                  onClose: () => ref.read(bankingProvider.notifier).clearMessages(),
+                  onClose: () =>
+                      ref.read(bankingProvider.notifier).clearMessages(),
                 ),
                 const SizedBox(height: 14),
               ],
@@ -92,7 +97,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 AppAlertBanner(
                   message: banking.errorMessage!,
                   isError: true,
-                  onClose: () => ref.read(bankingProvider.notifier).clearMessages(),
+                  onClose: () =>
+                      ref.read(bankingProvider.notifier).clearMessages(),
                 ),
                 const SizedBox(height: 14),
               ],
@@ -107,7 +113,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           const CircleAvatar(
                             radius: 26,
                             backgroundColor: BanorteColors.crimsonSoft,
-                            child: Icon(Icons.person, color: BanorteColors.crimson, size: 28),
+                            child: Icon(
+                              Icons.person,
+                              color: BanorteColors.crimson,
+                              size: 28,
+                            ),
                           ),
                           const SizedBox(width: 14),
                           Expanded(
@@ -129,7 +139,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                   profile?.correo ?? session?.correo ?? '',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(color: BanorteColors.slate),
+                                  style: const TextStyle(
+                                    color: BanorteColors.slate,
+                                  ),
                                 ),
                               ],
                             ),
@@ -152,7 +164,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         _infoLine('RFC', profile.rfc),
                         _infoLine('Teléfono móvil', profile.telefonoMovil),
                         if (profile.ocupacion != null)
-                          _infoLine('Ocupación', '${profile.ocupacion} (${profile.empresa ?? ''})'),
+                          _infoLine(
+                            'Ocupación',
+                            '${profile.ocupacion} (${profile.empresa ?? ''})',
+                          ),
                         if (profile.ingresoMensual != null)
                           _infoLine(
                             'Ingreso mensual',
@@ -210,13 +225,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(color: BanorteColors.slate, fontSize: 13.5)),
+          Text(
+            label,
+            style: const TextStyle(color: BanorteColors.slate, fontSize: 13.5),
+          ),
           const SizedBox(width: 12),
           Flexible(
             child: Text(
               value,
               textAlign: TextAlign.end,
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 13.5,
+              ),
             ),
           ),
         ],
@@ -259,63 +280,108 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
         child: SingleChildScrollView(
           child: Form(
             key: _formKey,
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextFormField(
-                  controller: _actualCtrl,
-                  obscureText: _obsActual,
-                  decoration: InputDecoration(
-                    labelText: 'Contraseña actual *',
-                    suffixIcon: IconButton(
-                      onPressed: () => setState(() => _obsActual = !_obsActual),
-                      icon: Icon(
-                        _obsActual
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
+                NoPastePasswordField(
+                  onPasteBlocked: () => showNoPasteNotice(context),
+                  child: TextFormField(
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    controller: _actualCtrl,
+                    obscureText: _obsActual,
+                    enableInteractiveSelection: false,
+                    contextMenuBuilder: null,
+                    inputFormatters: [
+                      NoPasteTextInputFormatter(
+                        onPasteBlocked: () => showNoPasteNotice(context),
+                      ),
+                    ],
+                    decoration: InputDecoration(
+                      labelText: 'Contraseña actual *',
+                      suffixIcon: IconButton(
+                        onPressed: () => setState(() => _obsActual = !_obsActual),
+                        icon: Icon(
+                          _obsActual
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
                       ),
                     ),
+                    validator: AppValidators.loginPassword,
                   ),
-                  validator: AppValidators.loginPassword,
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
-                  controller: _nuevaCtrl,
-                  obscureText: _obsNueva,
-                  decoration: InputDecoration(
-                    labelText: 'Nueva contraseña *',
-                    helperText:
-                        'Mín. 8 caracteres: mayúscula, minúscula, número y símbolo.',
-                    helperMaxLines: 2,
-                    suffixIcon: IconButton(
-                      onPressed: () => setState(() => _obsNueva = !_obsNueva),
-                      icon: Icon(
-                        _obsNueva
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
+                NoPastePasswordField(
+                  onPasteBlocked: () => showNoPasteNotice(context),
+                  child: TextFormField(
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    controller: _nuevaCtrl,
+                    obscureText: _obsNueva,
+                    enableInteractiveSelection: false,
+                    contextMenuBuilder: null,
+                    inputFormatters: [
+                      NoPasteTextInputFormatter(
+                        onPasteBlocked: () => showNoPasteNotice(context),
+                      ),
+                    ],
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'Nueva contraseña *',
+                      helperText:
+                          'Mín. 8 caracteres: mayúscula, minúscula, número y símbolo.',
+                      helperMaxLines: 2,
+                      suffixIcon: IconButton(
+                        onPressed: () => setState(() => _obsNueva = !_obsNueva),
+                        icon: Icon(
+                          _obsNueva
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
                       ),
                     ),
+                    validator: (v) {
+                      final base = AppValidators.strongPassword(v);
+                      if (base != null) return base;
+                      if (v != null && v == _actualCtrl.text) {
+                        return 'La nueva contraseña debe ser diferente a la actual.';
+                      }
+                      return null;
+                    },
                   ),
-                  validator: AppValidators.strongPassword,
                 ),
+                const SizedBox(height: 8),
+                PasswordRequirementsView(password: _nuevaCtrl.text),
                 const SizedBox(height: 12),
-                TextFormField(
-                  controller: _confirmCtrl,
-                  obscureText: _obsConfirm,
-                  decoration: InputDecoration(
-                    labelText: 'Confirmar nueva contraseña *',
-                    suffixIcon: IconButton(
-                      onPressed: () =>
-                          setState(() => _obsConfirm = !_obsConfirm),
-                      icon: Icon(
-                        _obsConfirm
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
+                NoPastePasswordField(
+                  onPasteBlocked: () => showNoPasteNotice(context),
+                  child: TextFormField(
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    controller: _confirmCtrl,
+                    obscureText: _obsConfirm,
+                    enableInteractiveSelection: false,
+                    contextMenuBuilder: null,
+                    inputFormatters: [
+                      NoPasteTextInputFormatter(
+                        onPasteBlocked: () => showNoPasteNotice(context),
+                      ),
+                    ],
+                    decoration: InputDecoration(
+                      labelText: 'Confirmar nueva contraseña *',
+                      suffixIcon: IconButton(
+                        onPressed: () =>
+                            setState(() => _obsConfirm = !_obsConfirm),
+                        icon: Icon(
+                          _obsConfirm
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
                       ),
                     ),
+                    validator: (v) =>
+                        AppValidators.confirmPassword(v, _nuevaCtrl.text),
                   ),
-                  validator: (v) =>
-                      AppValidators.confirmPassword(v, _nuevaCtrl.text),
                 ),
               ],
             ),
@@ -330,9 +396,8 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
         ElevatedButton(
           onPressed: () {
             if (_formKey.currentState!.validate()) {
-              Navigator.of(context).pop(
-                (actual: _actualCtrl.text, nueva: _nuevaCtrl.text),
-              );
+              Navigator.of(context)
+                  .pop((actual: _actualCtrl.text, nueva: _nuevaCtrl.text));
             }
           },
           style: ElevatedButton.styleFrom(minimumSize: const Size(150, 44)),

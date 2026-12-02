@@ -6,6 +6,7 @@ import '../../../core/theme/banorte_theme.dart';
 import '../../../core/utils/validators.dart';
 import '../../../core/widgets/app_feedback.dart';
 import '../../../core/widgets/banorte_brand_header.dart';
+import '../../../core/widgets/no_paste_password_field.dart';
 import '../../providers/auth_provider.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -175,38 +176,52 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   const SizedBox(height: 16),
                 ],
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _emailCtrl,
                   keyboardType: TextInputType.emailAddress,
+                  maxLength: 100,
                   autofillHints: const [AutofillHints.email],
                   textInputAction: TextInputAction.next,
                   decoration: const InputDecoration(
                     labelText: 'Correo electrónico',
                     hintText: 'ejemplo@correo.com',
                     prefixIcon: Icon(Icons.mail_outline),
+                    counterText: '',
                   ),
                   validator: AppValidators.email,
                 ),
                 const SizedBox(height: 14),
-                TextFormField(
-                  controller: _passwordCtrl,
-                  obscureText: _obscurePassword,
-                  autofillHints: const [AutofillHints.password],
-                  textInputAction: TextInputAction.done,
-                  onFieldSubmitted: (_) => _submit(),
-                  decoration: InputDecoration(
-                    labelText: 'Contraseña',
-                    prefixIcon: const Icon(Icons.lock_outline),
-                    suffixIcon: IconButton(
-                      onPressed: () =>
-                          setState(() => _obscurePassword = !_obscurePassword),
-                      icon: Icon(
-                        _obscurePassword
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
+                NoPastePasswordField(
+                  onPasteBlocked: () => showNoPasteNotice(context),
+                  child: TextFormField(
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    controller: _passwordCtrl,
+                    obscureText: _obscurePassword,
+                    enableInteractiveSelection: false,
+                    contextMenuBuilder: null,
+                    inputFormatters: [
+                      NoPasteTextInputFormatter(
+                        onPasteBlocked: () => showNoPasteNotice(context),
+                      ),
+                    ],
+                    autofillHints: const [AutofillHints.password],
+                    textInputAction: TextInputAction.done,
+                    onFieldSubmitted: (_) => _submit(),
+                    decoration: InputDecoration(
+                      labelText: 'Contraseña',
+                      prefixIcon: const Icon(Icons.lock_outline),
+                      suffixIcon: IconButton(
+                        onPressed: () =>
+                            setState(() => _obscurePassword = !_obscurePassword),
+                        icon: Icon(
+                          _obscurePassword
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
                       ),
                     ),
+                    validator: AppValidators.loginPassword,
                   ),
-                  validator: AppValidators.loginPassword,
                 ),
                 const SizedBox(height: 16),
                 const Text(
